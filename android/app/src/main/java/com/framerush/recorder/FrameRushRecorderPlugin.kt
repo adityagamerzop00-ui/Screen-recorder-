@@ -1,5 +1,6 @@
 package com.framerush.recorder
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
@@ -13,10 +14,13 @@ import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.PermissionState
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 
-@CapacitorPlugin(name = "FrameRushRecorder")
+@CapacitorPlugin(name = "FrameRushRecorder", permissions = [Permission(alias = "audio", strings = [Manifest.permission.RECORD_AUDIO])])
 class FrameRushRecorderPlugin : Plugin() {
     @PluginMethod fun getRecordingState(call: PluginCall) {
         val state = RecordingForegroundService.state
@@ -28,8 +32,23 @@ class FrameRushRecorderPlugin : Plugin() {
         val height = call.getInt("height", 720) ?: 720
         val fps = call.getInt("fps", 30) ?: 30
         val bitrate = call.getInt("bitrate", 4000000) ?: 4000000
+        val audio = call.getString("audio", "game") ?: "game"
+        if (audio !in listOf("none", "game", "mic", "both")) { call.reject("Invalid audio source"); return }
         if (height !in 360..1440 || fps !in 24..60 || bitrate !in 1000000..30000000) { call.reject("Invalid recording settings"); return }
         if (!RecordingForegroundService.reserve()) { call.reject("A recording is already active or being prepared"); return }
+        if (audio != "none" && getPermissionState("audio") != PermissionState.GRANTED) {
+            requestPermissionForAlias("audio", call, "audioPermissionResult"); return
+        }
+        requestProjection(call)
+    }
+    @PermissionCallback private fun audioPermissionResult(call: PluginCall) {
+        if (getPermissionState("audio") != PermissionState.GRANTED) {
+            RecordingForegroundService.state = "IDLE"
+            call.reject("Audio permission denied. Choose No audio or allow microphone permission for Android playback capture."); return
+        }
+        requestProjection(call)
+    }
+    private fun requestProjection(call: PluginCall) {
         try {
             val manager = context.getSystemService(MediaProjectionManager::class.java)
             startActivityForResult(call, manager.createScreenCaptureIntent(), "captureResult")
@@ -43,7 +62,7 @@ class FrameRushRecorderPlugin : Plugin() {
         try {
             RecordingForegroundService.state = "PREPARING"
             val service = Intent(context, RecordingForegroundService::class.java).apply {
-                putExtra("permission", result.data); putExtra("result", result.resultCode)
+                putExtra("permission", result.data); putExtra("result", result.resultCode); putExtra("audio", call.getString("audio", "game") ?: "game")
                 putExtra("height", call.getInt("height", 720) ?: 720); putExtra("fps", call.getInt("fps", 30) ?: 30); putExtra("bitrate", call.getInt("bitrate", 4000000) ?: 4000000)
             }
             ContextCompat.startForegroundService(context, service); call.resolve()

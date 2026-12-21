@@ -7,7 +7,8 @@
 - Preset-based UI, Android capture authorization, foreground service, native stop notification, a basic on-device video list and external playback.
 - A hardware-only AVC encoder selection path and asynchronous `MediaCodec` input-Surface → `MediaMuxer` implementation. No raw video frames cross the Capacitor bridge or are processed by JavaScript. The system compositor and encoder may make internal copies.
 - MediaStore pending MP4 entries under `Movies/FrameRush/`; entries are published on successful muxer finalization or removed after a detected failure.
-- No recording audio, pause/resume, floating controls, thermal protection, playback-capture permission, long-session recovery, or adaptive quality yet. Never depend on this build for important gameplay footage.
+- Game playback audio and optional microphone capture are implemented with Android AudioRecord and AAC. Android requests RECORD_AUDIO permission even for playback capture; some games or devices prohibit internal capture, resulting in silence. Game + microphone mixes both sources at reduced gain. Audio and A/V sync require physical-device validation.
+- No pause/resume, floating controls, thermal protection, long-session recovery, or adaptive quality yet. Never depend on this build for important gameplay footage.
 - UI preset labels are requests, not guarantees of supported settings. The encoder selector can lower rate/resolution or clamp bitrate. Actual chosen parameters are not yet displayed. Rotating the device or choosing Android's app-window capture may produce incorrect framing; start in the intended orientation and verify output.
 
 ## Build

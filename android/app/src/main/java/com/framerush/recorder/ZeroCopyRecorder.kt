@@ -17,10 +17,13 @@ import android.view.Surface
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** All codec and muxer operations are serialized on the codec handler. No raw frames enter the app. */
 class ZeroCopyRecorder(private val context: Context, private val projection: MediaProjection,
-                       private val choice: EncoderChoice, private val density: Int,
+                       private val choice: EncoderChoice, private val density: Int, private val audioMode: String,
                        private val onFinished: (String?) -> Unit) {
     private val thread = HandlerThread("FrameRushCodec").apply { start() }
     private val handler = Handler(thread.looper)
@@ -32,6 +35,13 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
     private var uri: android.net.Uri? = null
     private var muxerStarted = false
     private var track = -1
+    private var audioTrack = -1
+    private var audio: AudioCaptureEngine? = null
+    private var audioEnded = audioMode == "none"
+    private var videoEnded = false
+    private data class PendingVideo(val codec: MediaCodec, val index: Int, val info: MediaCodec.BufferInfo)
+    private val pendingVideo = ArrayList<PendingVideo>()
+    private var pendingAudio: (() -> Unit)? = null
     private var lastPts = -1L
     private var stopping = false
     private var finished = false
@@ -60,25 +70,18 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
                 codec.setCallback(object : MediaCodec.Callback() {
                     override fun onInputBufferAvailable(c: MediaCodec, index: Int) {}
                     override fun onOutputFormatChanged(c: MediaCodec, f: MediaFormat) {
-                        if (finished || muxerStarted) return
-                        try { track = muxer!!.addTrack(f); muxer!!.start(); muxerStarted = true }
+                        if (finished || track >= 0) return
+                        try { track = muxer!!.addTrack(f); maybeStartMuxer() }
                         catch (e: Exception) { finish("Muxer initialization failed: ${e.message}") }
                     }
                     override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
                         if (finished) return
                         try {
-                            val data = c.getOutputBuffer(index)
-                            if (data != null && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
-                                if (!muxerStarted) error("Encoder output before muxer format")
-                                // Drop invalid timestamps rather than rewriting the media clock.
-                                if (info.presentationTimeUs > lastPts) {
-                                    data.position(info.offset); data.limit(info.offset + info.size)
-                                    muxer!!.writeSampleData(track, data, info); lastPts = info.presentationTimeUs
-                                }
-                            }
-                            val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                            c.releaseOutputBuffer(index, false)
-                            if (eos) finish(null)
+                            if (!muxerStarted) {
+                                if (pendingVideo.size >= 16) error("Audio/video tracks did not become ready")
+                                val copy = MediaCodec.BufferInfo().apply { set(info.offset, info.size, info.presentationTimeUs, info.flags) }
+                                pendingVideo.add(PendingVideo(c, index, copy))
+                            } else writeVideo(c, index, info)
                         } catch (e: Exception) { finish("Recording write failed: ${e.message}") }
                     }
                     override fun onError(c: MediaCodec, e: MediaCodec.CodecException) { finish("Encoder failed: ${e.message}") }
@@ -88,18 +91,70 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
                 codec.start()
             }
             projection.registerCallback(projectionCallback, handler)
+            if (audioMode != "none") {
+                audio = AudioCaptureEngine(projection, audioMode,
+                    { format -> handler.post {
+                        if (!finished) try { audioTrack = muxer!!.addTrack(format); maybeStartMuxer() }
+                        catch (e: Exception) { finish("Audio track initialization failed: ${e.message}") }
+                    } },
+                    { buffer, info -> writeAudioFromWorker(buffer, info) },
+                    { error -> handler.post {
+                        audioEnded = true
+                        if (error != null) finish(error) else maybeFinish()
+                    } }).also { it.start() }
+            }
             display = projection.createVirtualDisplay("FrameRush", choice.width, choice.height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, handler)
             RecordingForegroundService.markRecording()
         } catch (e: Exception) { finish("Could not start recording: ${e.message}") }
     }
     fun stop() { handler.post { stopInternal() } }
+    private fun maybeStartMuxer() {
+        if (muxerStarted || track < 0 || (audioMode != "none" && audioTrack < 0)) return
+        muxer!!.start(); muxerStarted = true
+        val queued = pendingVideo.toList(); pendingVideo.clear()
+        for (sample in queued) {
+            if (finished) break
+            writeVideo(sample.codec, sample.index, sample.info)
+        }
+        val waiting = pendingAudio; pendingAudio = null; waiting?.invoke()
+    }
+    private fun writeVideo(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+        val data = codec.getOutputBuffer(index)
+        if (data != null && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.presentationTimeUs > lastPts) {
+            data.position(info.offset); data.limit(info.offset + info.size)
+            muxer!!.writeSampleData(track, data, info); lastPts = info.presentationTimeUs
+        }
+        val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+        codec.releaseOutputBuffer(index, false)
+        if (eos) { videoEnded = true; maybeFinish() }
+    }
+    private fun writeAudioFromWorker(buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+        val done = CountDownLatch(1)
+        val accepted = handler.post {
+            val write = {
+                try {
+                    if (!finished && muxerStarted) {
+                        buffer.position(info.offset); buffer.limit(info.offset + info.size)
+                        muxer!!.writeSampleData(audioTrack, buffer, info)
+                    }
+                } catch (e: Exception) { finish("Audio muxing failed: ${e.message}") }
+                finally { done.countDown() }
+            }
+            if (finished || muxerStarted) write() else pendingAudio = write
+        }
+        if (!accepted || !done.await(15, TimeUnit.SECONDS)) error("Audio muxer did not become ready")
+    }
+    private fun maybeFinish() {
+        if (stopping && videoEnded && audioEnded) finish(null)
+    }
     private fun stopInternal() {
         if (stopping || finished) return
         stopping = true
         RecordingForegroundService.markStopping()
         try {
             display?.release(); display = null
+            audio?.stop()
             encoder?.signalEndOfInputStream() ?: run { finish("Encoder was not started"); return }
             // A broken vendor encoder must not leave the service alive forever.
             handler.postDelayed({ if (!finished) finish("Encoder did not finish draining") }, 10000)
@@ -108,6 +163,8 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
     private fun finish(error: String?) {
         if (finished) return
         finished = true
+        audio?.stop()
+        pendingAudio?.invoke(); pendingAudio = null
         var failure = error
         try { display?.release() } catch (_: Exception) {}
         try { if (muxerStarted) muxer?.stop() else if (failure == null) failure = "No video frames were recorded" } catch (e: Exception) { failure = "Could not finalize MP4: ${e.message}" }

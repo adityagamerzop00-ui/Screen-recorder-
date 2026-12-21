@@ -40,7 +40,10 @@ class RecordingForegroundService : Service() {
                 .setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("FrameRush is recording")
                 .setContentText("Tap Stop to finish and save your recording").setOngoing(true)
                 .setContentIntent(openIntent).addAction(0, "Stop", pendingStop).build()
-            if (Build.VERSION.SDK_INT >= 29) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            val audio = intent.getStringExtra("audio") ?: "game"
+            val foregroundTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                (if (audio == "mic" || audio == "both") ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+            if (Build.VERSION.SDK_INT >= 29) startForeground(1, notification, foregroundTypes)
             else startForeground(1, notification)
             state = "PREPARING"
             if (android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes < 500L * 1024 * 1024) error("At least 500 MB of free storage is required")
@@ -49,7 +52,7 @@ class RecordingForegroundService : Service() {
             @Suppress("DEPRECATION") val metrics = resources.displayMetrics
             val choice = try { HardwareEncoderSelector.choose(metrics.widthPixels, metrics.heightPixels, intent.getIntExtra("height", 720), intent.getIntExtra("fps", 30), intent.getIntExtra("bitrate", 4000000)) }
                 catch (e: Exception) { projection.stop(); throw e }
-            recorder = ZeroCopyRecorder(this, projection, choice, metrics.densityDpi) { failure ->
+            recorder = ZeroCopyRecorder(this, projection, choice, metrics.densityDpi, audio) { failure ->
                 message = failure
                 state = if (failure == null) "COMPLETED" else "ERROR"
                 stopForeground(STOP_FOREGROUND_REMOVE)

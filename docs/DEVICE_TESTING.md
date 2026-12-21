@@ -1,6 +1,6 @@
 # Physical device test plan (not yet executed)
 
-Record model, OS/API, chipset, display refresh, encoder name, battery %, ambient temperature, game configuration and exact recorder build. Use identical play conditions for 10, 30 and 60 minutes. Start and stop recording from the app and notification; inspect MP4 playback, background transitions, screen lock, orientation, projection revocation, low storage, interruptions and thermal behavior. Audio is not implemented.
+Record model, OS/API, chipset, display refresh, encoder name, battery %, ambient temperature, game configuration and exact recorder build. Use identical play conditions for 10, 30 and 60 minutes. Start and stop recording from the app and notification; inspect MP4 playback, background transitions, screen lock, orientation, projection revocation, low storage, interruptions and thermal behavior. Test each audio mode separately and together. Verify that Android capture permission is prompted, protected apps remain silent, microphone-only and combined modes work, and A/V offset and drift remain acceptable over long recordings.
 
 Use Perfetto/system tracing, Android Studio Profiler and available legitimate frame-timing and GPU tools. Record gameplay FPS only where legitimately measurable; distinguish it from encoded output FPS. Inspect playback timestamps with a media analyzer, and use synchronized visual/audio test sources once audio is implemented. GitHub emulators cannot establish hardware performance.
 
