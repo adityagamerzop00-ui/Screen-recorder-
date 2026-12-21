@@ -1,0 +1,68 @@
+package com.framerush.recorder
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.IBinder
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+
+class RecordingForegroundService : Service() {
+    companion object {
+        const val STOP = "com.framerush.recorder.STOP"
+        @Volatile var state = "IDLE"
+        @Volatile var message: String? = null
+        @Volatile var startedAt = 0L
+        @Synchronized fun reserve(): Boolean {
+            if (state !in listOf("IDLE", "ERROR", "COMPLETED")) return false
+            state = "REQUESTING_PERMISSION"; message = null; startedAt = 0; return true
+        }
+        @Synchronized fun markRecording() { state = "RECORDING"; startedAt = SystemClock.elapsedRealtime() }
+        @Synchronized fun markStopping() { state = "STOPPING" }
+    }
+    private var recorder: ZeroCopyRecorder? = null
+    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) { recorder?.stop(); return START_NOT_STICKY }
+        if (recorder != null || intent == null) return START_NOT_STICKY
+        try {
+            val channel = NotificationChannel("capture", "Screen recording", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            val stopIntent = Intent(this, RecordingForegroundService::class.java).setAction(STOP)
+            val pendingStop = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val notification = NotificationCompat.Builder(this, "capture")
+                .setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("FrameRush is recording")
+                .setContentText("Tap Stop to finish and save your recording").setOngoing(true)
+                .setContentIntent(openIntent).addAction(0, "Stop", pendingStop).build()
+            if (Build.VERSION.SDK_INT >= 29) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            else startForeground(1, notification)
+            state = "PREPARING"
+            if (android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes < 500L * 1024 * 1024) error("At least 500 MB of free storage is required")
+            @Suppress("DEPRECATION") val permission = intent.getParcelableExtra<Intent>("permission") ?: error("Missing capture permission")
+            val projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(intent.getIntExtra("result", 0), permission) ?: error("Projection permission expired")
+            @Suppress("DEPRECATION") val metrics = resources.displayMetrics
+            val choice = try { HardwareEncoderSelector.choose(metrics.widthPixels, metrics.heightPixels, intent.getIntExtra("height", 720), intent.getIntExtra("fps", 30), intent.getIntExtra("bitrate", 4000000)) }
+                catch (e: Exception) { projection.stop(); throw e }
+            recorder = ZeroCopyRecorder(this, projection, choice, metrics.densityDpi) { failure ->
+                message = failure
+                state = if (failure == null) "COMPLETED" else "ERROR"
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }.also { it.start() }
+        } catch (e: Exception) {
+            message = e.message ?: "Could not start foreground recording"; state = "ERROR"
+            stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+    override fun onDestroy() {
+        if (state == "RECORDING" || state == "PREPARING") recorder?.stop()
+        super.onDestroy()
+    }
+}

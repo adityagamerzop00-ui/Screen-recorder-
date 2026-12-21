@@ -1,0 +1,126 @@
+package com.framerush.recorder
+
+import android.content.ContentValues
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.media.projection.MediaProjection
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import android.view.Surface
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** All codec and muxer operations are serialized on the codec handler. No raw frames enter the app. */
+class ZeroCopyRecorder(private val context: Context, private val projection: MediaProjection,
+                       private val choice: EncoderChoice, private val density: Int,
+                       private val onFinished: (String?) -> Unit) {
+    private val thread = HandlerThread("FrameRushCodec").apply { start() }
+    private val handler = Handler(thread.looper)
+    private var encoder: MediaCodec? = null
+    private var surface: Surface? = null
+    private var display: VirtualDisplay? = null
+    private var fd: ParcelFileDescriptor? = null
+    private var muxer: MediaMuxer? = null
+    private var uri: android.net.Uri? = null
+    private var muxerStarted = false
+    private var track = -1
+    private var lastPts = -1L
+    private var stopping = false
+    private var finished = false
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() { handler.post { stopInternal() } }
+    }
+    fun start() = handler.post {
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, "FrameRush_${SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())}.mp4")
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/FrameRush")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("Cannot create recording")
+            fd = context.contentResolver.openFileDescriptor(uri!!, "w") ?: error("Cannot open recording")
+            muxer = MediaMuxer(fd!!.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, choice.width, choice.height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, choice.bitrate)
+                setInteger(MediaFormat.KEY_FRAME_RATE, choice.fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, choice.fps.toFloat())
+            }
+            encoder = MediaCodec.createByCodecName(choice.name).also { codec ->
+                codec.setCallback(object : MediaCodec.Callback() {
+                    override fun onInputBufferAvailable(c: MediaCodec, index: Int) {}
+                    override fun onOutputFormatChanged(c: MediaCodec, f: MediaFormat) {
+                        if (finished || muxerStarted) return
+                        try { track = muxer!!.addTrack(f); muxer!!.start(); muxerStarted = true }
+                        catch (e: Exception) { finish("Muxer initialization failed: ${e.message}") }
+                    }
+                    override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+                        if (finished) return
+                        try {
+                            val data = c.getOutputBuffer(index)
+                            if (data != null && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                                if (!muxerStarted) error("Encoder output before muxer format")
+                                // Drop invalid timestamps rather than rewriting the media clock.
+                                if (info.presentationTimeUs > lastPts) {
+                                    data.position(info.offset); data.limit(info.offset + info.size)
+                                    muxer!!.writeSampleData(track, data, info); lastPts = info.presentationTimeUs
+                                }
+                            }
+                            val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            c.releaseOutputBuffer(index, false)
+                            if (eos) finish(null)
+                        } catch (e: Exception) { finish("Recording write failed: ${e.message}") }
+                    }
+                    override fun onError(c: MediaCodec, e: MediaCodec.CodecException) { finish("Encoder failed: ${e.message}") }
+                }, handler)
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                surface = codec.createInputSurface()
+                codec.start()
+            }
+            projection.registerCallback(projectionCallback, handler)
+            display = projection.createVirtualDisplay("FrameRush", choice.width, choice.height, density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, handler)
+            RecordingForegroundService.markRecording()
+        } catch (e: Exception) { finish("Could not start recording: ${e.message}") }
+    }
+    fun stop() { handler.post { stopInternal() } }
+    private fun stopInternal() {
+        if (stopping || finished) return
+        stopping = true
+        RecordingForegroundService.markStopping()
+        try {
+            display?.release(); display = null
+            encoder?.signalEndOfInputStream() ?: run { finish("Encoder was not started"); return }
+            // A broken vendor encoder must not leave the service alive forever.
+            handler.postDelayed({ if (!finished) finish("Encoder did not finish draining") }, 10000)
+        } catch (e: Exception) { finish("Could not stop recording: ${e.message}") }
+    }
+    private fun finish(error: String?) {
+        if (finished) return
+        finished = true
+        var failure = error
+        try { display?.release() } catch (_: Exception) {}
+        try { if (muxerStarted) muxer?.stop() else if (failure == null) failure = "No video frames were recorded" } catch (e: Exception) { failure = "Could not finalize MP4: ${e.message}" }
+        try { muxer?.release() } catch (_: Exception) {}
+        try { encoder?.stop() } catch (_: Exception) {}
+        try { encoder?.release() } catch (_: Exception) {}
+        try { surface?.release() } catch (_: Exception) {}
+        try { fd?.close() } catch (_: Exception) {}
+        try { projection.unregisterCallback(projectionCallback); projection.stop() } catch (_: Exception) {}
+        try {
+            uri?.let { if (failure == null) context.contentResolver.update(it, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null) else context.contentResolver.delete(it, null, null) }
+        } catch (e: Exception) { failure = "Could not publish recording: ${e.message}" }
+        onFinished(failure)
+        thread.quitSafely()
+    }
+}
