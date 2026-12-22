@@ -404,7 +404,6 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
                 }
               }
             }
-            Log.i(TAG, "success response received from ${commandName ?: "unknown command"}")
           }
           "_error" -> {
             try {
@@ -482,14 +481,12 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
                   }
                 }
                 else -> {
-                  Log.i(TAG, "onStatus $code response received from ${commandName ?: "unknown command"}")
                 }
               }
             } catch (e: ClassCastException) {
             }
           }
           else -> {
-            Log.i(TAG, "unknown ${command.name} response received from ${commandName ?: "unknown command"}")
           }
         }
       }

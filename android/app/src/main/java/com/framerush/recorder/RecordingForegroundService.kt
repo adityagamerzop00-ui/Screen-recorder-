@@ -80,7 +80,7 @@ class RecordingForegroundService : Service() {
             }.also { it.start() }
         } catch (e: Exception) {
             pendingEndpoint = null
-            message = e.message ?: "Could not start foreground recording"; state = "ERROR"
+            message = "Could not start the foreground capture service"; state = "ERROR"
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
         }
         return START_NOT_STICKY

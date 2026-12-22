@@ -116,7 +116,7 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
             display = projection.createVirtualDisplay("FrameRush", choice.width, choice.height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, handler)
             RecordingForegroundService.markRecording()
-        } catch (e: Exception) { finish("Could not start recording: ${e.message}") }
+        } catch (e: Exception) { finish(if (streamEndpoint != null) "Could not start stream capture" else "Could not start recording: ${e.message}") }
     }
     fun stop() { handler.post { stopInternal() } }
     fun setAudioMute(game: Boolean, mic: Boolean, output: Boolean) {
