@@ -18,6 +18,7 @@ class RecordingForegroundService : Service() {
         @Volatile var state = "IDLE"
         @Volatile var message: String? = null
         @Volatile var startedAt = 0L
+        @Volatile var stream: RtmpSession? = null
         @Synchronized fun reserve(): Boolean {
             if (state !in listOf("IDLE", "ERROR", "COMPLETED")) return false
             state = "REQUESTING_PERMISSION"; message = null; startedAt = 0; return true
@@ -36,9 +37,10 @@ class RecordingForegroundService : Service() {
             val stopIntent = Intent(this, RecordingForegroundService::class.java).setAction(STOP)
             val pendingStop = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val streaming = intent.hasExtra("streamEndpoint")
             val notification = NotificationCompat.Builder(this, "capture")
-                .setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("FrameRush is recording")
-                .setContentText("Tap Stop to finish and save your recording").setOngoing(true)
+                .setSmallIcon(android.R.drawable.presence_video_online).setContentTitle(if (streaming) "FrameRush is streaming" else "FrameRush is recording")
+                .setContentText(if (streaming) "Tap Stop to end your stream" else "Tap Stop to finish and save your recording").setOngoing(true)
                 .setContentIntent(openIntent).addAction(0, "Stop", pendingStop).build()
             val audio = intent.getStringExtra("audio") ?: "game"
             val foregroundTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
@@ -46,13 +48,13 @@ class RecordingForegroundService : Service() {
             if (Build.VERSION.SDK_INT >= 29) startForeground(1, notification, foregroundTypes)
             else startForeground(1, notification)
             state = "PREPARING"
-            if (android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes < 500L * 1024 * 1024) error("At least 500 MB of free storage is required")
+            if (!streaming && android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes < 500L * 1024 * 1024) error("At least 500 MB of free storage is required")
             @Suppress("DEPRECATION") val permission = intent.getParcelableExtra<Intent>("permission") ?: error("Missing capture permission")
             val projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(intent.getIntExtra("result", 0), permission) ?: error("Projection permission expired")
             @Suppress("DEPRECATION") val metrics = resources.displayMetrics
             val choice = try { HardwareEncoderSelector.choose(metrics.widthPixels, metrics.heightPixels, intent.getIntExtra("height", 720), intent.getIntExtra("fps", 30), intent.getIntExtra("bitrate", 4000000)) }
                 catch (e: Exception) { projection.stop(); throw e }
-            recorder = ZeroCopyRecorder(this, projection, choice, metrics.densityDpi, audio) { failure ->
+            recorder = ZeroCopyRecorder(this, projection, choice, metrics.densityDpi, audio, intent.getStringExtra("streamEndpoint")) { failure ->
                 message = failure
                 state = if (failure == null) "COMPLETED" else "ERROR"
                 stopForeground(STOP_FOREGROUND_REMOVE)

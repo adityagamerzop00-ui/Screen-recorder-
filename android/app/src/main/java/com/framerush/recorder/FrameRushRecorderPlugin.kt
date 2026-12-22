@@ -25,6 +25,10 @@ class FrameRushRecorderPlugin : Plugin() {
     @PluginMethod fun getRecordingState(call: PluginCall) {
         val state = RecordingForegroundService.state
         val result = JSObject().put("state", state).put("elapsedMs", if (state == "RECORDING" || state == "STOPPING") (SystemClock.elapsedRealtime() - RecordingForegroundService.startedAt).coerceAtLeast(0) else 0)
+        RecordingForegroundService.stream?.let {
+            result.put("streamState", it.state).put("streamBitrate", it.bitrate)
+                .put("droppedVideo", it.droppedVideo).put("droppedAudio", it.droppedAudio)
+        }
         RecordingForegroundService.message?.let { result.put("message", it) }
         call.resolve(result)
     }
@@ -33,6 +37,12 @@ class FrameRushRecorderPlugin : Plugin() {
         val fps = call.getInt("fps", 30) ?: 30
         val bitrate = call.getInt("bitrate", 4000000) ?: 4000000
         val audio = call.getString("audio", "game") ?: "game"
+        val mode = call.getString("mode", "record") ?: "record"
+        if (mode !in listOf("record", "stream")) { call.reject("Invalid output mode"); return }
+        if (mode == "stream") {
+            try { StreamDestination.endpoint(call.getString("server", "") ?: "", call.getString("key", "") ?: "") }
+            catch (e: IllegalArgumentException) { call.reject(e.message ?: "Invalid stream destination"); return }
+        }
         if (audio !in listOf("none", "game", "mic", "both")) { call.reject("Invalid audio source"); return }
         if (height !in 360..1440 || fps !in 24..60 || bitrate !in 1000000..30000000) { call.reject("Invalid recording settings"); return }
         if (!RecordingForegroundService.reserve()) { call.reject("A recording is already active or being prepared"); return }
@@ -62,6 +72,8 @@ class FrameRushRecorderPlugin : Plugin() {
         try {
             RecordingForegroundService.state = "PREPARING"
             val service = Intent(context, RecordingForegroundService::class.java).apply {
+                if (call.getString("mode", "record") == "stream")
+                    putExtra("streamEndpoint", StreamDestination.endpoint(call.getString("server", "") ?: "", call.getString("key", "") ?: ""))
                 putExtra("permission", result.data); putExtra("result", result.resultCode); putExtra("audio", call.getString("audio", "game") ?: "game")
                 putExtra("height", call.getInt("height", 720) ?: 720); putExtra("fps", call.getInt("fps", 30) ?: 30); putExtra("bitrate", call.getInt("bitrate", 4000000) ?: 4000000)
             }

@@ -1,0 +1,8 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+android {
+    namespace 'com.pedro.common'
+    compileSdk 34
+    defaultConfig { minSdk 29 }
+}
+dependencies { implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3' }

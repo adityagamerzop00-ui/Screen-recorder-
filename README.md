@@ -1,10 +1,11 @@
 # FrameRush
 
-**Record More. Lag Less.** FrameRush is an early-stage Android screen recorder, with a React/Capacitor interface and a native direct-surface H.264 recording implementation. It is not yet a production-ready recorder: the native implementation has not been compiled or validated on an Android device in this environment. See [remaining work](docs/ARCHITECTURE.md#remaining-work) before relying on it.
+**Record More. Lag Less.** FrameRush is an early-stage Android screen recorder and RTMP livestreaming app, with a React/Capacitor interface and a native direct-surface H.264 recording implementation. It is not yet production-ready: native recording and streaming have not been validated on physical Android devices. See [remaining work](docs/ARCHITECTURE.md#remaining-work) before relying on it.
 
 ## Current scope
 
-- Preset-based UI, Android capture authorization, foreground service, native stop notification, a basic on-device video list and external playback.
+- OBS-inspired studio panels for output, presets, audio and performance; Android capture authorization, foreground service, native stop notification, a basic on-device video list and external playback.
+- Experimental RTMP/RTMPS livestream output for YouTube, Twitch, Kick and compatible servers using a user-provided ingest URL and stream key. Streaming is a separate output and does not also save an MP4. Keys are kept in memory for the session, not intentionally saved or logged. RTMP is unencrypted; prefer RTMPS. No platform or physical-device stream tests have been run.
 - A hardware-only AVC encoder selection path and asynchronous `MediaCodec` input-Surface → `MediaMuxer` implementation. No raw video frames cross the Capacitor bridge or are processed by JavaScript. The system compositor and encoder may make internal copies.
 - MediaStore pending MP4 entries under `Movies/FrameRush/`; entries are published on successful muxer finalization or removed after a detected failure.
 - Game playback audio and optional microphone capture are implemented with Android AudioRecord and AAC. Android requests RECORD_AUDIO permission even for playback capture; some games or devices prohibit internal capture, resulting in silence. Game + microphone mixes both sources at reduced gain. Audio and A/V sync require physical-device validation.
@@ -25,11 +26,11 @@ chmod +x gradlew
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-The intended output is `android/app/build/outputs/apk/debug/app-debug.apk`. The workflow `.github/workflows/android-build.yml` runs these steps on pushes to main, pull requests and manual dispatch and is configured to upload `FrameRush-debug.apk` as `FrameRush-Android-APK`. After a **successful** run, open GitHub → Actions → select the run → Artifacts. The workflow has not yet been executed for this project; its success and APK installation are not verified. No release signing keys are stored in this repository.
+The intended output is `android/app/build/outputs/apk/debug/app-debug.apk`. The workflow `.github/workflows/android-build.yml` runs these steps on pushes to main, pull requests and manual dispatch and is configured to upload `FrameRush-debug.apk` as `FrameRush-Android-APK`. After a **successful** run, open GitHub → Actions → select the run → Artifacts. See the latest GitHub Actions run for its build result; APK installation and recording on physical devices have not been verified. No release signing keys are stored in this repository.
 
 ## Privacy
 
-Screen capture requires explicit Android approval each session. Files stay local unless shared outside the app. No analytics, advertising, cloud upload, root, game modification or protected-content bypass is implemented. Protected content may appear blank.
+Screen capture requires explicit Android approval each session. Files stay local unless shared outside the app. Livestreaming sends captured video and selected audio to the server you specify. No analytics, advertising, automatic cloud upload, root, game modification or protected-content bypass is implemented. Protected content may appear blank.
 
 ## Documentation
 

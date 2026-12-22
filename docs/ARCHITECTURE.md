@@ -1,5 +1,7 @@
 # Architecture and status
 
+For experimental live output, the same hardware encoder and optional native AAC audio feed a bounded RTMP publisher; no raw frames cross the bridge. RTMP output is exclusive with local MP4 recording. See [STREAMING.md](STREAMING.md) for security, validation and limitations.
+
 The React UI invokes the registered native Capacitor plugin for permission, starting/stopping and MediaStore listing. The plugin requests a fresh MediaProjection grant for each recording. After permission, `RecordingForegroundService` enters the media-projection foreground service type before obtaining the projection. The service owns the recorder and is independent of WebView scheduling. The notification's Stop action is native.
 
 Audio modes include no audio, game playback, microphone, or both. Android playback capture and microphone use AudioRecord; an audio worker mixes 48 kHz PCM and encodes AAC before writing a separate MP4 track. Android capture policies can produce silence for protected game audio. Audio input is timestamped against the monotonic clock and sample counts; synchronization and mixed-source alignment must be measured on devices.

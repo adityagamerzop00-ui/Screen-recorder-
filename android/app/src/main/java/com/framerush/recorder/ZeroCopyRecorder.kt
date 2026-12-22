@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
 /** All codec and muxer operations are serialized on the codec handler. No raw frames enter the app. */
 class ZeroCopyRecorder(private val context: Context, private val projection: MediaProjection,
                        private val choice: EncoderChoice, private val density: Int, private val audioMode: String,
+                       private val streamEndpoint: String? = null,
                        private val onFinished: (String?) -> Unit) {
     private val thread = HandlerThread("FrameRushCodec").apply { start() }
     private val handler = Handler(thread.looper)
@@ -37,6 +38,7 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
     private var track = -1
     private var audioTrack = -1
     private var audio: AudioCaptureEngine? = null
+    private var stream: RtmpSession? = null
     private var audioEnded = audioMode == "none"
     private var videoEnded = false
     private data class PendingVideo(val codec: MediaCodec, val index: Int, val info: MediaCodec.BufferInfo)
@@ -50,6 +52,7 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
     }
     fun start() = handler.post {
         try {
+            if (streamEndpoint == null) {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "FrameRush_${SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())}.mp4")
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -59,6 +62,13 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
             uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("Cannot create recording")
             fd = context.contentResolver.openFileDescriptor(uri!!, "w") ?: error("Cannot open recording")
             muxer = MediaMuxer(fd!!.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            } else {
+                stream = RtmpSession(streamEndpoint, audioMode != "none", choice.width, choice.height, choice.fps,
+                    { handler.post { try { encoder?.setParameters(android.os.Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } catch (_: Exception) {} } },
+                    { handler.post { finish("Stream connection failed. Check the server, stream key and network.") } })
+                RecordingForegroundService.stream = stream
+                stream!!.start()
+            }
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, choice.width, choice.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, choice.bitrate)
@@ -71,7 +81,7 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
                     override fun onInputBufferAvailable(c: MediaCodec, index: Int) {}
                     override fun onOutputFormatChanged(c: MediaCodec, f: MediaFormat) {
                         if (finished || track >= 0) return
-                        try { track = muxer!!.addTrack(f); maybeStartMuxer() }
+                        try { if (stream != null) { stream!!.videoFormat(f); track = 0; muxerStarted = true } else { track = muxer!!.addTrack(f); maybeStartMuxer() } }
                         catch (e: Exception) { finish("Muxer initialization failed: ${e.message}") }
                     }
                     override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
@@ -94,7 +104,7 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
             if (audioMode != "none") {
                 audio = AudioCaptureEngine(projection, audioMode,
                     { format -> handler.post {
-                        if (!finished) try { audioTrack = muxer!!.addTrack(format); maybeStartMuxer() }
+                        if (!finished) try { if (stream != null) audioTrack = 1 else { audioTrack = muxer!!.addTrack(format); maybeStartMuxer() } }
                         catch (e: Exception) { finish("Audio track initialization failed: ${e.message}") }
                     } },
                     { buffer, info -> writeAudioFromWorker(buffer, info) },
@@ -123,13 +133,14 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
         val data = codec.getOutputBuffer(index)
         if (data != null && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.presentationTimeUs > lastPts) {
             data.position(info.offset); data.limit(info.offset + info.size)
-            muxer!!.writeSampleData(track, data, info); lastPts = info.presentationTimeUs
+            if (stream != null) stream!!.video(data, info) else muxer!!.writeSampleData(track, data, info); lastPts = info.presentationTimeUs
         }
         val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
         codec.releaseOutputBuffer(index, false)
         if (eos) { videoEnded = true; maybeFinish() }
     }
     private fun writeAudioFromWorker(buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+        if (stream != null) { stream?.audio(buffer, info); return }
         val done = CountDownLatch(1)
         val accepted = handler.post {
             val write = {
@@ -164,10 +175,11 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
         if (finished) return
         finished = true
         audio?.stop()
+        stream?.close(); RecordingForegroundService.stream = null
         pendingAudio?.invoke(); pendingAudio = null
         var failure = error
         try { display?.release() } catch (_: Exception) {}
-        try { if (muxerStarted) muxer?.stop() else if (failure == null) failure = "No video frames were recorded" } catch (e: Exception) { failure = "Could not finalize MP4: ${e.message}" }
+        try { if (streamEndpoint == null) { if (muxerStarted) muxer?.stop() else if (failure == null) failure = "No video frames were recorded" } } catch (e: Exception) { failure = "Could not finalize MP4: ${e.message}" }
         try { muxer?.release() } catch (_: Exception) {}
         try { encoder?.stop() } catch (_: Exception) {}
         try { encoder?.release() } catch (_: Exception) {}

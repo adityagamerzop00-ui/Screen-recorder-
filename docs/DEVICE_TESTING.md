@@ -12,3 +12,7 @@ Use Perfetto/system tracing, Android Studio Profiler and available legitimate fr
 | D: 720p60 | 10/30/60 min | | | | | | | | |
 | E: 1080p30 | 10/30/60 min | | | | | | | | |
 | F: 1080p60 | 10/30/60 min | | | | | | | | |
+
+## Streaming (not yet executed)
+
+On physical devices test YouTube, Twitch and Kick separately with platform-supplied URLs and private test streams. Test game-only, microphone-only, mixed, and no audio; backgrounding, notification stop, permission denial, capture revocation, bad/expired keys, network loss and slow links. Record sender drop counts, actual end-to-end latency, gameplay frame timing where legitimately measurable, thermal status, A/V sync and sustained CPU/memory for 10/30/60 minutes. Verify RTMPS certificate validation and that no stream key appears in logs. Do not publish benchmark claims without measurements.
