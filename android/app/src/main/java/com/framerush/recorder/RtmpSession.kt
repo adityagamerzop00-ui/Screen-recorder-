@@ -16,10 +16,14 @@ class RtmpSession(private val endpoint: String, private val audio: Boolean,
     @Volatile var state = "CONNECTING"; private set
     @Volatile var bitrate = 0L; private set
     private var originUs = -1L
+    private val retryPolicy = ReconnectPolicy()
+    private var retryPending = false
+    private val maxRetries = 3
     val droppedVideo: Long get() = client.droppedVideoFrames
     val droppedAudio: Long get() = client.droppedAudioFrames
     fun start() {
         client.setLogs(false)
+        client.setReTries(maxRetries)
         client.resizeCache(60)
         client.setVideoResolution(width, height); client.setFps(fps)
         client.setAudioInfo(48000, true)
@@ -42,9 +46,19 @@ class RtmpSession(private val endpoint: String, private val audio: Boolean,
         if (state == "LIVE" && !closed) client.sendAudio(buffer.duplicate(), timestamp(info))
     }
     fun close() { closed = true; state = "STOPPED"; client.disconnect() }
-    override fun onConnectionStarted(url: String) = Unit // Never log or forward a stream key.
-    override fun onConnectionSuccess() { if (!closed) { state = "LIVE"; onReady() } }
-    override fun onConnectionFailed(reason: String) { if (!closed) { state = "ERROR"; onError() } }
+    @Synchronized override fun onConnectionStarted(url: String) {
+        retryPending = false
+    } // Never log or forward a stream key.
+    @Synchronized override fun onConnectionSuccess() { if (!closed) { retryPending = false; state = "LIVE"; onReady() } }
+    @Synchronized override fun onConnectionFailed(reason: String) {
+        if (closed || retryPending || state == "ERROR") return
+        val delayMs = if (client.shouldRetry(reason)) retryPolicy.nextDelay(reason) else null
+        if (delayMs != null) {
+            retryPending = true
+            state = "RECONNECTING"
+            client.reConnect(delayMs)
+        } else { state = "ERROR"; onError() }
+    }
     override fun onNewBitrate(bitrate: Long) { this.bitrate = bitrate }
     override fun onDisconnect() { if (!closed) { state = "ERROR"; onError() } }
     override fun onAuthError() { if (!closed) { state = "ERROR"; onError() } }

@@ -4,12 +4,12 @@
 
 ## Current scope
 
-- OBS-inspired studio panels for output, presets, audio and performance; Android capture authorization, foreground service, native stop notification, a basic on-device video list and external playback.
+- Four mobile tabs for recording, streaming, library, and settings with OBS-inspired controls; Android capture authorization, foreground service, native stop notification, an on-device video list, external playback, sharing, and deletion.
 - Experimental RTMP/RTMPS livestream output for YouTube, Twitch, Kick and compatible servers using a user-provided ingest URL and stream key. Streaming is a separate output and does not also save an MP4. Keys are kept in memory for the session, not intentionally saved or logged. RTMP is unencrypted; prefer RTMPS. No platform or physical-device stream tests have been run.
 - A hardware-only AVC encoder selection path and asynchronous `MediaCodec` input-Surface → `MediaMuxer` implementation. No raw video frames cross the Capacitor bridge or are processed by JavaScript. The system compositor and encoder may make internal copies.
 - MediaStore pending MP4 entries under `Movies/FrameRush/`; entries are published on successful muxer finalization or removed after a detected failure.
 - Game playback audio and optional microphone capture are implemented with Android AudioRecord and AAC. Android requests RECORD_AUDIO permission even for playback capture; some games or devices prohibit internal capture, resulting in silence. Game + microphone mixes both sources at reduced gain. Audio and A/V sync require physical-device validation.
-- No pause/resume, floating controls, thermal protection, long-session recovery, or adaptive quality yet. Never depend on this build for important gameplay footage.
+- No pause/resume, floating controls, automatic thermal protection, long-session recovery, or adaptive quality yet. See docs/STREAMING.md for stream limitations and permission/privacy details. Never depend on this build for important gameplay footage.
 - UI preset labels are requests, not guarantees of supported settings. The encoder selector can lower rate/resolution or clamp bitrate. Actual chosen parameters are not yet displayed. Rotating the device or choosing Android's app-window capture may produce incorrect framing; start in the intended orientation and verify output.
 
 ## Build

@@ -279,6 +279,7 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
         }
       }.exceptionOrNull()
       if (error != null && error !is SocketTimeoutException) {
+        onMainThread { connectChecker.onConnectionFailed("Stream connection interrupted") }
         scope.cancel()
       }
     }
@@ -400,7 +401,6 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
                   commandsManager.streamId = command.getStreamId()
                   commandsManager.sendPublish(socket)
                 } catch (e: ClassCastException) {
-                  Log.e(TAG, "error parsing _result createStream", e)
                 }
               }
             }
@@ -462,7 +462,6 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
                 }
               }
             } catch (e: ClassCastException) {
-              Log.e(TAG, "error parsing _error command", e)
             }
           }
           "onStatus" -> {
@@ -487,7 +486,6 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
                 }
               }
             } catch (e: ClassCastException) {
-              Log.e(TAG, "error parsing onStatus command", e)
             }
           }
           else -> {

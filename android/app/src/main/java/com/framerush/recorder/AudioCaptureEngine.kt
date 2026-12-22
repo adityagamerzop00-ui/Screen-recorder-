@@ -25,6 +25,9 @@ class AudioCaptureEngine(
 ) {
     companion object { private const val RATE = 48000; private const val FRAMES = 1024 }
     @Volatile private var stopping = false
+    @Volatile var muteGame = false
+    @Volatile var muteMic = false
+    @Volatile var muteOutput = false
     @Volatile private var game: AudioRecord? = null
     @Volatile private var mic: AudioRecord? = null
     fun start() { thread(name = "FrameRushAudio") { runCapture() } }
@@ -101,10 +104,12 @@ class AudioCaptureEngine(
                                         timestamp.nanoTime / 1000 - timestamp.framePosition * 1_000_000 / RATE
                                     else System.nanoTime() / 1000 - count.toLong() * 1_000_000 / RATE
                                 }
+                                val captureGame = gameEnabled && !muteGame && !muteOutput
+                                val captureMic = micEnabled && !muteMic && !muteOutput
                                 for (i in 0 until count) {
-                                    val voice = if (micEnabled && i < micRead) micBuffer[i].toInt() else 0
-                                    val left = if (gameEnabled) gameBuffer[i * 2].toInt() else 0
-                                    val right = if (gameEnabled) gameBuffer[i * 2 + 1].toInt() else 0
+                                    val voice = if (captureMic && i < micRead) micBuffer[i].toInt() else 0
+                                    val left = if (captureGame) gameBuffer[i * 2].toInt() else 0
+                                    val right = if (captureGame) gameBuffer[i * 2 + 1].toInt() else 0
                                     target.putShort(AudioMixer.mix(left, voice, gameEnabled, micEnabled))
                                     target.putShort(AudioMixer.mix(right, voice, gameEnabled, micEnabled))
                                 }

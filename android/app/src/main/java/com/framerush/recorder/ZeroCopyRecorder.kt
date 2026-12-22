@@ -119,6 +119,9 @@ class ZeroCopyRecorder(private val context: Context, private val projection: Med
         } catch (e: Exception) { finish("Could not start recording: ${e.message}") }
     }
     fun stop() { handler.post { stopInternal() } }
+    fun setAudioMute(game: Boolean, mic: Boolean, output: Boolean) {
+        audio?.let { it.muteGame = game; it.muteMic = mic; it.muteOutput = output }
+    }
     private fun maybeStartMuxer() {
         if (muxerStarted || track < 0 || (audioMode != "none" && audioTrack < 0)) return
         muxer!!.start(); muxerStarted = true

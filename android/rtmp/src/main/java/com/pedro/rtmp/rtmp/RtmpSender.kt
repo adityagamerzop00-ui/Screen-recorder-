@@ -182,7 +182,7 @@ class RtmpSender(
           onMainThread {
             connectChecker.onConnectionFailed("Error send packet, " + error.message)
           }
-          Log.e(TAG, "send error: ", error)
+          // Do not log transport exceptions: they may contain publishing credentials.
           return@launch
         }
       }

@@ -91,7 +91,6 @@ class TcpTunneledSocket(private val host: String, private val port: Int, private
         connected = true
         Log.i(TAG, "Connection success")
       } catch (e: IOException) {
-        Log.e(TAG, "Connection failed: ${e.message}")
         connected = false
       }
     }
@@ -106,7 +105,6 @@ class TcpTunneledSocket(private val host: String, private val port: Int, private
           requestWrite("close/$connectionId", secured, byteArrayOf(0x00))
           Log.i(TAG, "Close success")
         } catch (e: IOException) {
-          Log.e(TAG, "Close request failed: ${e.message}")
         } finally {
           index.set(0)
           connectionId = ""

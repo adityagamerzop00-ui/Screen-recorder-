@@ -19,14 +19,29 @@ class RecordingForegroundService : Service() {
         @Volatile var message: String? = null
         @Volatile var startedAt = 0L
         @Volatile var stream: RtmpSession? = null
+        // Kept only until the system permission activities return; never persisted in PluginCall.
+        @Volatile var pendingEndpoint: String? = null
+        @Volatile var outputMode = "record"
+        @Volatile var destination = ""
+        @Volatile var chosenEncoder: EncoderChoice? = null
+        @Volatile var instance: RecordingForegroundService? = null
+        @Volatile var gameMuted = false
+        @Volatile var micMuted = false
+        @Volatile var outputMuted = false
         @Synchronized fun reserve(): Boolean {
             if (state !in listOf("IDLE", "ERROR", "COMPLETED")) return false
-            state = "REQUESTING_PERMISSION"; message = null; startedAt = 0; return true
+            state = "REQUESTING_PERMISSION"; message = null; startedAt = 0; chosenEncoder = null
+            gameMuted = false; micMuted = false; outputMuted = false; return true
         }
         @Synchronized fun markRecording() { state = "RECORDING"; startedAt = SystemClock.elapsedRealtime() }
         @Synchronized fun markStopping() { state = "STOPPING" }
     }
     private var recorder: ZeroCopyRecorder? = null
+    override fun onCreate() { super.onCreate(); instance = this }
+    fun setAudioMute(game: Boolean, mic: Boolean, output: Boolean) {
+        gameMuted = game; micMuted = mic; outputMuted = output
+        recorder?.setAudioMute(game, mic, output)
+    }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) { recorder?.stop(); return START_NOT_STICKY }
@@ -38,6 +53,8 @@ class RecordingForegroundService : Service() {
             val pendingStop = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val streaming = intent.hasExtra("streamEndpoint")
+            outputMode = if (streaming) "stream" else "record"
+            destination = intent.getStringExtra("provider") ?: ""
             val notification = NotificationCompat.Builder(this, "capture")
                 .setSmallIcon(android.R.drawable.presence_video_online).setContentTitle(if (streaming) "FrameRush is streaming" else "FrameRush is recording")
                 .setContentText(if (streaming) "Tap Stop to end your stream" else "Tap Stop to finish and save your recording").setOngoing(true)
@@ -54,6 +71,7 @@ class RecordingForegroundService : Service() {
             @Suppress("DEPRECATION") val metrics = resources.displayMetrics
             val choice = try { HardwareEncoderSelector.choose(metrics.widthPixels, metrics.heightPixels, intent.getIntExtra("height", 720), intent.getIntExtra("fps", 30), intent.getIntExtra("bitrate", 4000000)) }
                 catch (e: Exception) { projection.stop(); throw e }
+            chosenEncoder = choice
             recorder = ZeroCopyRecorder(this, projection, choice, metrics.densityDpi, audio, intent.getStringExtra("streamEndpoint")) { failure ->
                 message = failure
                 state = if (failure == null) "COMPLETED" else "ERROR"
@@ -61,6 +79,7 @@ class RecordingForegroundService : Service() {
                 stopSelf()
             }.also { it.start() }
         } catch (e: Exception) {
+            pendingEndpoint = null
             message = e.message ?: "Could not start foreground recording"; state = "ERROR"
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
         }
@@ -68,6 +87,7 @@ class RecordingForegroundService : Service() {
     }
     override fun onDestroy() {
         if (state == "RECORDING" || state == "PREPARING") recorder?.stop()
+        instance = null
         super.onDestroy()
     }
 }
