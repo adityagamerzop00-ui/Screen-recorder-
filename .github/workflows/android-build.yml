@@ -39,7 +39,7 @@ jobs:
           ./gradlew testDebugUnitTest lintDebug assembleDebug 2>&1 | tee gradle-output.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            grep -E '(^e: | Error:|^\* What went wrong:|^> |^FAILURE:)' gradle-output.log | head -40 | while IFS= read -r line; do
+            grep -E '(^e: | Error:|^\* What went wrong:|^> |^FAILURE:)' gradle-output.log | grep -vE '^> (Task|Configure) ' | tail -40 | while IFS= read -r line; do
               echo "::error::$line"
             done
           fi
