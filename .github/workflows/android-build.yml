@@ -32,8 +32,18 @@ jobs:
       - run: npm run build
       - run: npx cap sync android
       - run: chmod +x android/gradlew
-      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+      - name: Build and test Android
         working-directory: android
+        run: |
+          set +e
+          ./gradlew testDebugUnitTest lintDebug assembleDebug 2>&1 | tee gradle-output.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E '(^e: | Error:|^\* What went wrong:|^> |^FAILURE:)' gradle-output.log | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          exit "$status"
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk FrameRush-debug.apk
       - uses: actions/upload-artifact@v4
         with:
